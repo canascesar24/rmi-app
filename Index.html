@@ -86,7 +86,8 @@
 <header>
   <div class="controls"><input type="text" id="scan" inputmode="none" placeholder="Escanee aquí" autocomplete="off"><button class="btn-clr" aria-label="Escanear con cámara" onclick="abrirCamara(event)">📷</button><button class="btn-clr" onclick="teclado()">⌨</button></div>
   <div id="last"></div>
-  <button class="btn btn-sub wide" style="margin:0 0 8px" onclick="abrirCarga()">Cargar Base de Datos</button>
+  <button class="btn btn-sub wide" style="margin:0 0 8px" onclick="abrirCarga()">📥 Cargar Guía del Día</button>
+  <button class="btn btn-sub wide" style="margin:0 0 8px" onclick="abrirAh()">📄 Armar desde hoja impresa</button>
   <div class="stats">
     <div class="stat-box"><div class="stat-val" id="totRec">0</div><div class="stat-lbl">Recibido</div></div>
     <div class="stat-box"><div class="stat-val" id="totExp">0</div><div class="stat-lbl">Guía Total</div></div>
@@ -711,13 +712,26 @@ function setCode(c) { document.getElementById("codeFilter").value = c; render();
 function clearCode() { document.getElementById("codeFilter").value = "ALL"; document.getElementById("search").value = ""; render(); }
 
 function addExtra() {
-  const code = prompt("Modelo o material no listado:");
-  if (!code) return;
-  const desc = prompt("Descripción (opcional):") || "";
-  st.extras.push({ code: code.trim(), desc: desc.trim(), qty: 1 });
-  save(); render(); toast("Agregado como no listado");
+  $("nlC").value = $("nlD").value = ""; $("nlI").innerHTML = ""; $("nl").classList.add("show"); $("nlC").focus();
 }
-function bumpExtra(i, d) { st.extras[i].qty += d; if (st.extras[i].qty <= 0) st.extras.splice(i, 1); save(); render(); }
+function nlBusca() { const c = $("nlC").value.trim().toUpperCase(); $("nlI").innerHTML = info(c); $("nlD").value = CAT[c] ? CAT[c][0] : ""; }
+function nlGuardar() {
+  const code = limpio($("nlC").value).toUpperCase(), desc = limpio($("nlD").value);
+  if (!code) return toast("Escriba o escanee el código");
+  const ex = st.extras.find(e => e.code.toUpperCase() === code);
+  if (ex) ex.qty++; else st.extras.push({ code, desc, qty: 1 });
+  save(); render(); $("nl").classList.remove("show"); toast("Agregado como no listado");
+}
+function bumpExtra(i, d) { st.extras[i].qty += d; if (st.extras[i].qty <= 0) { if (st.just) delete st.just["x:" + st.extras[i].code]; st.extras.splice(i, 1); } save(); render(); }
+
+function textoJust(k) {
+  const j = (st.just || {})[k]; if (!j) return "";
+  return ["Motivo: " + j.m, j.v ? "Según indica el vendedor, cuenta con permiso de su Jefatura / Área Comercial" : "", j.d ? "Detalle: " + j.d : ""].filter(Boolean).join(" · ");
+}
+function bloqueJust(k, fn) {
+  const t = textoJust(k).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  return (t ? `<div style="margin:8px 0;font-size:.9rem;color:var(--warn)">${t}</div>` : "") + `<button class="btn btn-sub wide" style="margin:6px 0 0" onclick="${fn}">📝 ${t ? "Editar justificación" : "Justificar"}</button>`;
+}
 
 function initGuias() {
   const sel = document.getElementById("guiaFilter");
@@ -773,7 +787,7 @@ function render() {
           <button class="btn btn-sub" onclick="bumpExtra(${i},-1)">−</button>
           <div class="cnt">${e.qty}</div>
           <button class="btn btn-add" onclick="bumpExtra(${i},1)">+1</button>
-        </div>
+        </div>${bloqueJust("x:" + e.code, `justificarExtra(${i})`)}
       </div>`).join("");
   }
 
@@ -795,7 +809,7 @@ function render() {
         <button class="btn btn-sub" onclick="bump('${it.id}',-1)">−</button>
         <div class="cnt">${c} / ${it.expected}</div>
         <button class="btn btn-add" onclick="bump('${it.id}',1)">${c >= it.expected ? "+1 (sobrante)" : "✔ Recibir"}</button>
-      </div>
+      </div>${c !== it.expected ? bloqueJust(it.id, `justificar('${it.id}')`) : ""}
     </div>`;
   }).join("");
   document.getElementById("list").innerHTML = html;
@@ -835,7 +849,17 @@ function copySummary() {
 }
 function fb(t, cb) { const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand("copy"); cb(); } catch (e) { toast("No se pudo copiar"); } a.remove(); }
 
-function clearAll() { if (confirm("¿Borrar TODO el avance? No se puede deshacer.")) { st = { counts: {}, extras: [], db: st.db, cajas: st.cajas, dv: st.dv, etq: st.etq, cajaTipo: st.cajaTipo, cjTope: st.cjTope }; save(); render(); estadoCert(); } }
+function clearAll() { $("rz").classList.add("show"); $("scan").blur(); }
+function reiniciar(nueva) {
+  st.counts = {}; st.extras = []; st.just = {}; meta().cert = null;
+  if (nueva) {
+    st.db = []; Object.assign(meta(), { obs: "", fv: "", origen: "" });
+    ["obs", "origen"].forEach(i => { if ($(i)) $(i).value = ""; }); $("search").value = "";
+    aplicarDB(); pintarFirma();
+  }
+  save(); render(); estadoCert(); $("last").textContent = ""; $("rz").classList.remove("show");
+  toast(nueva ? "Pantalla lista para una guía nueva" : "Conteos en 0");
+}
 
 // ===== Certificación, PDF y Excel =====
 const meta = () => (st.meta = st.meta || { resp:"", dni:"", obs:"", firma:"", cert:null });
@@ -878,8 +902,8 @@ function totales() {
 }
 function datos() {
   const estado = i => { const d = got(i.id) - i.expected; return d === 0 ? "CONFORME" : d < 0 ? "FALTANTE" : "SOBRANTE"; };
-  const det = DB.map((i, n) => [n+1, gname(i.guia), i.doc, i.mat, i.code, i.desc, i.expected, got(i.id), got(i.id) - i.expected, estado(i)]);
-  st.extras.forEach(e => det.push([det.length+1, "NO LISTADO", "", "", e.code, e.desc, 0, e.qty, e.qty, "NO LISTADO"]));
+  const det = DB.map((i, n) => [n+1, gname(i.guia), i.doc, i.mat, i.code, i.desc, i.expected, got(i.id), got(i.id) - i.expected, estado(i) + (got(i.id) !== i.expected && textoJust(i.id) ? "\n" + textoJust(i.id) : "")]);
+  st.extras.forEach(e => det.push([det.length+1, "NO LISTADO", "", "", e.code, e.desc, 0, e.qty, e.qty, "NO LISTADO" + (textoJust("x:" + e.code) ? "\n" + textoJust("x:" + e.code) : "")]));
   const guias = [...new Set(DB.map(i => i.guia))].map(g => {
     const its = DB.filter(i => i.guia === g);
     const exp = its.reduce((a, i) => a + i.expected, 0), rec = its.reduce((a, i) => a + Math.min(got(i.id), i.expected), 0);
@@ -910,7 +934,7 @@ function exportPDF() {
   doc.text(`Esperado: ${t.exp}   Recibido: ${t.rec}   Faltan: ${t.exp - t.rec}   Sobrantes: ${t.sob}   No listados: ${t.ext}`, 14, 32);
   const base = { theme:"grid", styles:{ fontSize:8, cellPadding:1.4 }, headStyles:{ fillColor:[30,41,59] }, margin:{ left:14, right:14 } };
   doc.autoTable({ ...base, startY:36, head:[HGUIA], body:guias });
-  doc.autoTable({ ...base, startY:doc.lastAutoTable.finalY + 6, head:[HDET], body:det,
+  doc.autoTable({ ...base, startY:doc.lastAutoTable.finalY + 6, head:[HDET], body:det, columnStyles:{ 9:{ cellWidth:70 } },
     didParseCell: c => { if (c.section === "body" && c.column.index === 9 && c.cell.raw !== "CONFORME") c.cell.styles.textColor = [200,30,30]; } });
   let y = doc.lastAutoTable.finalY + 8;
   const obs = doc.splitTextToSize("Observaciones: " + (m.obs || "Ninguna"), 265);
@@ -1029,7 +1053,7 @@ let edCods = [];
 function datosEtq(code) {
   const it = DB.find(i => i.mat.toUpperCase() === code), c = CAT[code];
   const desc = (c && c[0]) || (it && it.desc) || "", p = desc.split(",").map(x => x.trim());
-  const modelo = (it && it.code) || (desc.match(/\bVH[A-Z]{2}\d{3,4}\b/i) || [""])[0];
+  const modelo = (it && it.code) || (c && c[3]) || (desc.match(/\bVH[A-Z]{2}\d{3,4}\b/i) || [""])[0];
   const color = (c && c[1]) || (p.length > 2 ? p[p.length - 2] : "");
   const talla = (c && c[2]) || (p.length > 2 ? p[p.length - 1] : "");
   if (st.etq && st.etq[code]) return { modelo: "", texto: st.etq[code] };
@@ -1152,6 +1176,7 @@ function enter2(el) { el.addEventListener("keydown", e => { if (e.key === "Enter
   <button class="btn btn-sub wide" onclick="modo(1)">1. Recepción / Devolución con Guía</button>
   <button class="btn btn-sub wide" onclick="modo(2)">2. Modo Caja (Patrón Maestro)</button>
   <button class="btn btn-sub wide" onclick="modo(3)">3. Verificador Doble Etiqueta (Cosida + Colgante)</button>
+  <button class="btn btn-sub wide" onclick="modo(4)">4. Inventario General / por Pasillo</button>
   <button class="btn btn-sub wide" onclick="abrirCat()">⚙️ Catálogo Maestro de Productos</button>
 </nav></div>
 <div id="dv">
@@ -1169,22 +1194,47 @@ function enter2(el) { el.addEventListener("keydown", e => { if (e.key === "Enter
   <button class="btn wide" style="background:#fff;color:#000;padding:22px" onclick="dvRetirada(event)">Prenda retirada / Continuar</button>
 </div>
 <div class="ov" id="cat">
-  <h3>⚙️ Catálogo Maestro de Productos</h3>
-  <div id="catN"></div>
-  <input type="file" accept=".xlsx,.xls,.csv" onchange="catLeer(this.files[0]);this.value=''">
-  <div id="catMap"></div>
+  <h3>⚙️ Catálogo Maestro de Productos</h3><div id="catN"></div>
+  <button class="btn btn-add wide" style="padding:26px;font-size:1.3rem" onclick="portapapeles('cat')">📋 Pegar texto</button>
+  <textarea rows="4" id="t_cat" placeholder="O mantenga presionado aquí y elija Pegar" onpaste="setTimeout(()=>procesar('cat'),50)"></textarea>
+  <button class="btn btn-sub wide" onclick="procesar('cat')">Procesar texto</button>
+  <label class="btn btn-sub wide" style="display:block;text-align:center">📸 Foto / Galería<input type="file" accept="image/*" hidden onchange="ocr(this.files[0],'cat');this.value=''"></label>
+  <div id="p_cat"></div>
+  <label class="btn btn-sub wide" style="display:block;text-align:center">📂 Subir archivo (Excel, CSV, PDF o imagen)<input type="file" accept=".xlsx,.xls,.csv,.pdf,image/*" hidden onchange="archivo(this.files[0],'cat');this.value=''"></label>
   <button class="btn btn-sub wide" onclick="$('cat').classList.remove('show')">Volver</button>
 </div>
+<div class="ov" id="rz">
+  <h3>Reiniciar</h3>
+  <button class="btn btn-sub wide" onclick="reiniciar(false)">Poner conteos en 0<br><small>Mantiene la guía; borra recibidos y no listados</small></button>
+  <button class="btn wide" style="background:#b91c1c;color:#fff" onclick="reiniciar(true)">Limpiar pantalla (Nueva guía)<br><small>Borra guía, observaciones y firma del vendedor</small></button>
+  <button class="btn btn-sub wide" onclick="$('rz').classList.remove('show')">Cancelar</button>
+</div>
+<div class="ov" id="nl">
+  <h3>+ No listado</h3>
+  <input type="text" id="nlC" placeholder="Modelo o material (puede escanearlo)" oninput="nlBusca()" onkeydown="if(event.key==='Enter'){event.preventDefault();$('nlD').focus()}">
+  <div id="nlI"></div>
+  <input type="text" id="nlD" placeholder="Descripción (opcional)">
+  <button class="btn btn-add wide" onclick="nlGuardar()">Agregar</button>
+  <button class="btn btn-sub wide" onclick="$('nl').classList.remove('show')">Cancelar</button>
+</div>
 <div class="ov" id="carga">
-  <h3>Cargar base de datos</h3>
-  <input type="file" accept=".xlsx,.xls,.csv,.pdf" onchange="leer(this.files[0]);this.value=''">
-  <textarea rows="4" id="pega" placeholder="O pegue aquí texto de Excel, WhatsApp o una captura"></textarea>
-  <button class="btn btn-sub wide" onclick="mapear(texto2filas($('pega').value))">Usar texto pegado</button>
-  <div id="map"></div>
-  <h3>Ítem rápido (hoja en papel)</h3>
-  <div id="rap"></div>
-  <button class="btn btn-add wide" onclick="rapido()">+ Agregar ítem rápido</button>
+  <h3>📥 Cargar Guía / Lista del Día</h3>
+  <button class="btn btn-add wide" style="padding:26px;font-size:1.3rem" onclick="portapapeles('guia')">📋 Pegar texto</button>
+  <textarea rows="4" id="t_guia" placeholder="O mantenga presionado aquí y elija Pegar" onpaste="setTimeout(()=>procesar('guia'),50)"></textarea>
+  <button class="btn btn-sub wide" onclick="procesar('guia')">Procesar texto</button>
+  <label class="btn btn-sub wide" style="display:block;text-align:center">📸 Foto / Galería<input type="file" accept="image/*" hidden onchange="ocr(this.files[0],'guia');this.value=''"></label>
+  <div id="p_guia"></div>
+  <label class="btn btn-sub wide" style="display:block;text-align:center">📂 Subir archivo (Excel, CSV, PDF o imagen)<input type="file" accept=".xlsx,.xls,.csv,.pdf,image/*" hidden onchange="archivo(this.files[0],'guia');this.value=''"></label>
   <button class="btn btn-sub wide" onclick="$('carga').classList.remove('show')">Volver</button>
+</div>
+<div class="ov" id="ah">
+  <h3>📄 Armar desde hoja impresa</h3>
+  <div class="controls"><input type="text" id="ahC" placeholder="Escanee o busque por código / nombre" autocomplete="off" oninput="ahBusca()"><button class="btn-clr" aria-label="Escanear con cámara" onclick="abrirCamara(event)">📷</button></div>
+  <div id="ahR"></div>
+  <label>Cantidad según el papel <input type="number" id="ahQ" min="1" value="1" inputmode="numeric"></label>
+  <button class="btn btn-add wide" onclick="ahSumar()">Sumar a la guía</button>
+  <div id="ahL"></div>
+  <button class="btn btn-sub wide" onclick="cerrarAh()">Volver</button>
 </div>
 <div class="ov" id="nf" style="background:#b91c1c;text-align:center">
   <h2 id="nfT"></h2><h3 id="nfC"></h3>
@@ -1198,14 +1248,13 @@ function enter2(el) { el.addEventListener("keydown", e => { if (e.key === "Enter
 </div>
 <script>
 let modoAct = 1, filas = [], quien = "r", tinta = false, manual = false;
-const CAMPOS = ["Guía", "Documento", "Material/Código", "Modelo", "Descripción", "Esperado"];
 const limpio = v => String(v == null ? "" : v).replace(/[<>"'`&\\]/g, "").trim();
 function aplicarDB() { if (st.db) DB.splice(0, DB.length, ...st.db.map((r, i) => ({ id: r[2] + "_" + i, guia: r[0], doc: r[1], mat: r[2], desc: r[3], code: r[4], expected: r[5] }))); initGuias(); render(); }
 function modo(n) {
   modoAct = n; cerrarCajas(); $("dv").classList.toggle("show", n === 3); $("dvError").classList.remove("show");
-  if (n === 2) abrirCajas(); if (n === 3) dvPinta(); foco();
+  if (n === 2) abrirCajas(); $("ig").classList.toggle("show", n === 4); if (n === 3) dvPinta(); if (n === 4) igPinta(); foco();
 }
-const campo = () => $(["scan", "cjIn", "dvIn"][modoAct - 1]);
+const campo = () => $(["scan", "cjIn", "dvIn", "igP"][modoAct - 1]);
 function foco() {
   if (document.querySelector("#modal.show,#menu.show,#cjError.show,#dvError.show,.ov.show")) return;
   const a = document.activeElement;
@@ -1216,8 +1265,8 @@ document.addEventListener("click", () => setTimeout(foco, 50));
 document.addEventListener("focusout", () => setTimeout(foco, 300));
 function teclado() { manual = !manual; const s = $("scan"); s.inputMode = manual ? "text" : "none"; s.blur(); s.focus(); }
 function alerta(t, c, add) {
-  sonar(true); $("nfT").textContent = t; $("nfC").textContent = c; $("nfAdd").hidden = !add;
-  $("nfAdd").onclick = e => { if (!e.detail) return; st.extras.push({ code: limpio(c), desc: "", qty: 1 }); save(); render(); $("nf").classList.remove("show"); };
+  sonar(true); $("nfT").textContent = t; $("nfC").innerHTML = esc(c) + info(c); $("nfAdd").hidden = !add;
+  $("nfAdd").onclick = e => { if (!e.detail) return; st.extras.push({ code: limpio(c), desc: CAT[c] ? CAT[c][0] : "", qty: 1 }); save(); render(); $("nf").classList.remove("show"); };
   $("scan").blur(); $("nf").classList.add("show");
 }
 function leido(v) {
@@ -1234,34 +1283,18 @@ document.addEventListener("keydown", e => { if ($("nf").classList.contains("show
 // Catálogo Maestro (clave propia: no lo borra Reiniciar)
 let CAT = {}, catFilas = [];
 try { CAT = JSON.parse(localStorage.getItem("jg_catalogo")) || {}; } catch (e) {}
-const CCAMPOS = [["Código", /codigo|material|sku|ean|barra/], ["Descripción", /desc|nombre|producto/], ["Color", /color/], ["Talla", /talla|size/]];
+// base inicial temporal: solo si el catálogo está vacío (DB aún tiene la lista original)
+if (!Object.keys(CAT).length) {
+  DB.forEach(i => { const p = i.desc.split(",").map(x => x.trim()); CAT[i.mat.toUpperCase()] = [i.desc, p.length > 2 ? p[p.length - 2] : "", p.length > 2 ? p[p.length - 1] : "", i.code]; });
+  try { localStorage.setItem("jg_catalogo", JSON.stringify(CAT)); } catch (e) {}
+}
+// recepción en blanco; si había un conteo en curso sobre la lista original, se conserva
+if (!st.db) { st.db = Object.keys(st.counts).length || st.extras.length ? DB.map(i => [i.guia, i.doc, i.mat, i.desc, i.code, i.expected]) : []; save(); }
 function info(code) {
   const c = code && CAT[code]; if (!c) return "";
-  return `<div>${esc(c[0])}</div>` + (c[1] ? `<div>Color: ${esc(c[1])}</div>` : "") + (c[2] ? `<div>Talla: ${esc(c[2])}</div>` : "");
+  return `<div>${esc(c[0])}</div>` + (c[3] ? `<div>Modelo: ${esc(c[3])}</div>` : "") + (c[1] ? `<div>Color: ${esc(c[1])}</div>` : "") + (c[2] ? `<div>Talla: ${esc(c[2])}</div>` : "");
 }
 function abrirCat() { $("cat").classList.add("show"); $("catN").textContent = Object.keys(CAT).length + " códigos guardados"; }
-async function catLeer(f) {
-  if (!f) return;
-  try {
-    const csv = /\.csv$/i.test(f.name), wb = XLSX.read(csv ? await f.text() : await f.arrayBuffer(), { type: csv ? "string" : "array", raw: true });
-    catFilas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" }).filter(r => r.join("").trim());
-    const cab = (catFilas[0] || []).map(norm);
-    $("catMap").innerHTML = CCAMPOS.map(([n, re], j) => { const g = cab.findIndex(x => re.test(x)); return `<label>${n}<select id="c${j}"><option value="-1">(ninguna)</option>${cab.map((x, i) => `<option value="${i}" ${i === g ? "selected" : ""}>Col ${i + 1}: ${esc(limpio(catFilas[0][i]))}</option>`).join("")}</select></label>`; }).join("") +
-      `<label><input type="checkbox" id="ctit" style="width:auto" checked> La primera fila son títulos</label><button class="btn btn-add wide" onclick="catGuardar()">Guardar catálogo</button>`;
-  } catch (e) { alert("No se pudo leer el archivo: " + e.message); }
-}
-function catGuardar() {
-  const m = CCAMPOS.map((c, j) => +$("c" + j).value); if (m[0] < 0) return toast("Elija la columna de Código");
-  const nuevo = {};
-  catFilas.slice($("ctit").checked ? 1 : 0).forEach(r => {
-    const [cod, desc, col, tal] = m.map(i => limpio(r[i]));
-    if (cod) nuevo[cod.toUpperCase()] = [desc, col, tal];
-  });
-  const n = Object.keys(nuevo).length;
-  if (!n || !confirm("Se guardarán " + n + " códigos y reemplazarán el catálogo anterior. ¿Continuar?")) return;
-  try { localStorage.setItem("jg_catalogo", JSON.stringify(nuevo)); } catch (e) { return alert("El catálogo es demasiado grande para este navegador. No se guardó."); }
-  CAT = nuevo; $("catMap").innerHTML = ""; abrirCat(); pintarCaja(); toast("Catálogo guardado");
-}
 // Verificador doble etiqueta
 const dv = () => (st.dv = st.dv || { n: 0, pend: "", ult: "", malo: null, inc: [] });
 function dvPinta() {
@@ -1286,23 +1319,7 @@ enter($("dvIn"), dvLeido);
 document.addEventListener("keydown", e => { if ($("dvError").classList.contains("show")) { e.preventDefault(); e.stopPropagation(); } }, true);
 // Carga de base
 function abrirCarga() { $("scan").blur(); $("carga").classList.add("show"); }
-$("rap").innerHTML = CAMPOS.map((c, i) => `<input id="r${i}" placeholder="${c}">`).join("");
 const fila = a => [a[0], a[1], a[2], a[4], a[3], Math.max(1, parseInt(a[5]) || 1)];
-function rapido() {
-  const a = CAMPOS.map((c, i) => limpio($("r" + i).value)); if (!a[2]) return toast("Falta el material/código");
-  st.db = st.db || DB.map(i => [i.guia, i.doc, i.mat, i.desc, i.code, i.expected]);
-  st.db.push(fila(a)); save(); aplicarDB(); [2, 3, 4, 5].forEach(i => $("r" + i).value = ""); toast("Ítem agregado");
-}
-const texto2filas = t => t.split(/\r?\n/).filter(l => l.trim()).map(l => l.split(l.includes("\t") ? "\t" : /[;|]/.test(l) ? /[;|]/ : / {2,}/.test(l) ? / {2,}/ : ","));
-async function leer(f) {
-  if (!f) return;
-  try {
-    if (/\.pdf$/i.test(f.name)) return mapear(await leerPDF(f));
-    const csv = /\.csv$/i.test(f.name);
-    const wb = XLSX.read(csv ? await f.text() : await f.arrayBuffer(), { type: csv ? "string" : "array", raw: true });
-    mapear(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" }));
-  } catch (e) { alert("No se pudo leer el archivo: " + e.message); }
-}
 async function leerPDF(f) {
   const base = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf";
   if (!window.pdfjsLib) await new Promise((ok, no) => { const s = document.createElement("script"); s.src = base + ".min.js"; s.onload = ok; s.onerror = () => no(new Error("PDF necesita internet")); document.head.appendChild(s); });
@@ -1318,20 +1335,6 @@ async function leerPDF(f) {
     });
   }
   return out;
-}
-function mapear(f) {
-  filas = f.filter(r => r.some(c => String(c).trim())); if (!filas.length) return toast("Sin datos");
-  const n = Math.max(...filas.map(r => r.length)), cab = Array.from({ length: n }, (_, i) => norm(filas[0][i] || ""));
-  const pistas = [/guia/, /docu/, /material|codigo|sku|ean/, /modelo/, /desc/, /esperad|cant|unid/];
-  $("map").innerHTML = CAMPOS.map((c, j) => { const g = cab.findIndex(h => pistas[j].test(h)); return `<label>${c}<select id="m${j}"><option value="-1">(ninguna)</option>${cab.map((h, i) => `<option value="${i}" ${i === g ? "selected" : ""}>Col ${i + 1}: ${esc(filas[0][i] || "")}</option>`).join("")}</select></label>`; }).join("") +
-    `<label><input type="checkbox" id="tit" style="width:auto" ${cab.some(h => pistas.some(p => p.test(h))) ? "checked" : ""}> La primera fila son títulos (${filas.length} filas)</label><button class="btn btn-add wide" onclick="cargar()">Cargar</button>`;
-}
-function cargar() {
-  const m = CAMPOS.map((c, j) => +$("m" + j).value); if (m[2] < 0) return toast("Elija la columna de Material/Código");
-  const db = filas.slice($("tit").checked ? 1 : 0).map(r => m.map(i => limpio(r[i]))).filter(a => a[2]).map(fila);
-  if (!db.length || !confirm("Se cargarán " + db.length + " ítems y se reiniciará el conteo de la guía. ¿Continuar?")) return;
-  st.db = db; st.counts = {}; st.extras = []; meta().cert = null; meta().fv = ""; save(); aplicarDB(); estadoCert();
-  $("map").innerHTML = ""; $("carga").classList.remove("show");
 }
 // Firmas a pantalla completa
 const cv = $("cv"), cx = cv.getContext("2d");
@@ -1409,16 +1412,328 @@ function camLeido(texto) {
   const t = Date.now(), v = String(texto).trim().toUpperCase();
   const repetido = v === ultCod && t - ultVisto < 1000; // sigue frente a la cámara
   if (v === ultCod) ultVisto = t;
+  if ($("ah").classList.contains("show")) { if (v) { sonar(false); ahElige(v); cerrarCamara(); } return; }
+  if ($("jz").classList.contains("show")) { if (v) { sonar(false); prendaCambio(v); cerrarCamara(); } return; }
   // pantalla bloqueada o ventana abierta: no leer, y esperar 1.5 s al volver
   if (document.querySelector("#cjError.show,#dvError.show,.ov.show,#modal.show,#menu.show")) { pausaHasta = t + 1500; return; }
   if (!v || t < pausaHasta || repetido) return;
   ultCod = v; ultVisto = t; pausaHasta = t + 1500;
+  if ($("ig").classList.contains("show")) { cerrarCamara(); return camDest === "U" ? igUbicar(v) : igPrenda(v); }
   if ($("cajas").classList.contains("show")) { $("cjIn").value = v; escanear(); }
   else if ($("dv").classList.contains("show")) dvLeido(v);
   else leido(v);
 }
 document.addEventListener("click", () => setTimeout(() => { if (document.querySelector("#modal.show,#carga.show,#cat.show")) cerrarCamara(); }, 0));
 document.addEventListener("visibilitychange", () => { if (document.hidden) cerrarCamara(); });
+</script>
+<style>body.jz #cam{z-index:270} body.jz.camon #ah,body.jz.camon #jz{padding-top:310px}</style>
+<div class="ov" id="jz">
+  <h3>📝 Justificar diferencia</h3><div id="jzItem"></div>
+  <div id="jzM"></div>
+  <label style="display:block;margin:10px 0"><input type="checkbox" id="jzV" style="width:auto"> Según indica vendedor: cuenta con permiso de su Jefatura / Área Comercial</label>
+  <div class="controls"><input type="text" id="jzD" placeholder="Detalle adicional (opcional)"><button class="btn-clr" aria-label="Escanear con cámara" onclick="abrirCamara(event)">📷</button></div>
+  <div id="jzInfo"></div>
+  <button class="btn btn-add wide" onclick="guardarJust()">Guardar</button>
+  <button class="btn btn-sub wide" onclick="guardarJust(true)">Quitar justificación</button>
+  <button class="btn btn-sub wide" onclick="cerrarJust()">Cancelar</button>
+</div>
+<script>
+const MOTIVOS = ["Pérdida / Extravío", "Cambio de prenda", "Obsequio / Muestra", "Falla / Dañado", "Pendiente de entrega"];
+let jzK = "", jzSel = "";
+function pintaMotivos() { $("jzM").innerHTML = MOTIVOS.map((m, i) => `<button class="btn btn-sub wide${m === jzSel ? " sel" : ""}" style="margin:6px 0 0" onclick="jzSel=MOTIVOS[${i}];pintaMotivos()">${m}</button>`).join(""); }
+function abrirJust(k, nombre) {
+  const j = (st.just || {})[k] || {};
+  jzK = k; jzSel = j.m || ""; $("jzV").checked = !!j.v; $("jzD").value = j.d || ""; $("jzInfo").innerHTML = "";
+  $("jzItem").textContent = nombre; pintaMotivos();
+  cerrarCamara(); document.activeElement.blur(); document.body.classList.add("jz"); $("jz").classList.add("show");
+}
+function justificar(id) { const i = DB.find(x => x.id === id); abrirJust(id, i.mat + " · " + i.desc); }
+function justificarExtra(n) { const e = st.extras[n]; abrirJust("x:" + e.code, e.code + " · " + e.desc); }
+function cerrarJust() { cerrarCamara(); $("jz").classList.remove("show"); document.body.classList.remove("jz"); foco(); }
+function guardarJust(quitar) {
+  if (!quitar && !jzSel) return toast("Elija un motivo");
+  st.just = st.just || {};
+  if (quitar) delete st.just[jzK]; else st.just[jzK] = { m: jzSel, v: $("jzV").checked, d: limpio($("jzD").value) };
+  meta().cert = null; save(); estadoCert(); render(); cerrarJust();
+}
+// código de la prenda entregada a cambio: busca nombre, color y talla en el catálogo
+function prendaCambio(code) {
+  const campo = $("jzD"), previo = campo.value.trim();
+  const base = previo.toUpperCase().endsWith(code) ? previo.slice(0, -code.length).trim() : previo;
+  const c = CAT[code], desc = c ? [c[0], ...[c[1], c[2]].filter(x => x && !c[0].includes(x))].join(" ") : "";
+  campo.value = (base ? base + " / " : "") + (jzSel === "Cambio de prenda" ? "Entregó a cambio: " : "Código: ") + code + (desc ? " – " + desc : "");
+  $("jzInfo").innerHTML = info(code) || "Código no está en el catálogo";
+  campo.blur();
+}
+$("jzD").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  e.preventDefault(); const t = $("jzD").value.trim().split(/\s+/).pop().toUpperCase();
+  if (CAT[t] || /^\d{8,}$/.test(t)) prendaCambio(t);
+});
+</script>
+<script>
+const RX_MOD = /\bVH[A-Z]{1,4}\d{2,4}\b/i, pend_ = { guia: [], cat: [], inv: [] };
+// detector automático: cada código de 10-14 dígitos es un producto; los encabezados solo orientan
+const RX_RUIDO = /✔|\+1|\b(no listado|recibidos?|recibir|sobran(te)?s?|faltan(te)?s?|pendientes?|conforme)\b/gi;
+const RX_COD = /(?<![\d-])\d{10,14}(?!\d)/g;
+function analizar(texto, esCat, esInv) {
+  const its = []; let cab = null, solo = null;
+  texto.split(/\r?\n/).forEach(linea => {
+    let l = linea.replace(/^\s*\[[^\]]*\][^:]*:\s*/, ""); if (!l.trim()) return;
+    if (esInv && /\bsub\s?-?total\b|^\W*total\b/i.test(l)) return;
+    const raw = l.split(/\t|;|\|/).map(x => x.trim()), cods = l.match(RX_COD);
+    if (!cods) {
+      const n = raw.map(x => norm(x)), col = rx => n.findIndex(x => rx.test(x));
+      const c = { len: raw.length, qty: col(/^(esperad|cant|unid|unds?$|solicitad|enviad|qty)/), desc: col(/^(desc|producto|nombre)/), color: col(/^color/), talla: col(/^(talla|size)/), modelo: col(/^(modelo|estilo)/), ubic: col(/^(ubic|anaquel|rack|estante|posicion)/) };
+      if (esInv && c.qty < 0) c.qty = col(/^(guia total|guia|stock|saldo|sistema|teorico|total)$/);
+      if (raw.length > 1 && (c.qty >= 0 || c.desc >= 0 || c.ubic >= 0)) { cab = c; solo = null; return; }
+      // texto de PDF en líneas separadas: completa el código que vino solo
+      if (solo) {
+        const t = l.replace(RX_RUIDO, "").trim(), m = t.match(/^(?:\d+\s*\/\s*)?(\d{1,4})$/);
+        if (m && !esCat && !solo.hayQty) { solo.qty = +m[1]; solo.hayQty = true; }
+        else if (!solo.desc && /[a-z]{3}.*[, ]/i.test(t)) solo.desc = limpio(t);
+      }
+      return;
+    }
+    const cod = cods.find(c => CAT[c]) || cods.slice().sort((a, b) => b.length - a.length)[0];
+    const fila = cab && raw.length === cab.len ? cab : null, val = k => fila && fila[k] >= 0 ? raw[fila[k]] : "";
+    const guia = (l.match(/\b(\d{2}-)?T\d{3}-\d+\b/i) || [""])[0];
+    l = l.replace(cod, "\t").replace(guia || "\0", "\t").replace(RX_RUIDO, "\t");
+    const modelo = (val("modelo") || (l.match(RX_MOD) || [""])[0]).toUpperCase();
+    let qty = esCat ? 0 : parseInt(val("qty")) || 0;
+    const marca = !esCat && l.match(/(?:\bcant(?:idad)?\.?\s*[:=]?\s*|\bx\s*)(\d{1,4})\b|\b(\d{1,4})\s*(?:und|unds|unid|unidades|uds?|pzas?|piezas)\b\.?|\b\d{1,4}\s*\/\s*(\d{1,4})\b/i);
+    if (marca) { qty = qty || +(marca[1] || marca[2] || marca[3]); l = l.replace(marca[0], "\t"); }
+    const corte = l.split(/\t|;|\||\s{2,}/).map(x => x.trim()).filter(x => !/^-\d+$/.test(x));
+    const celdas = corte.map(x => x.replace(/^[\s\-–:=]+|[\s\-–:=,]+$/g, "")).filter(Boolean);
+    if (!esCat && !qty) {
+      for (let i = celdas.length - 1; i >= 0; i--) if (/^\d{1,4}([.,]0+)?$/.test(celdas[i])) { qty = parseInt(celdas[i]); break; }
+      const k = celdas.length - 1, f = !qty && k >= 0 && celdas[k].match(/^(.*[^,\s])\s+(\d{1,4})$/);
+      if (f && !/(\bT|talla)$/i.test(f[1])) { qty = +f[2]; celdas[k] = f[1]; }
+    }
+    let desc = celdas.filter(x => /[a-z]{2}/i.test(x) && x.toUpperCase() !== modelo && x !== val("ubic")).join(", ");
+    if (val("desc")) desc = val("desc");
+    const color = val("color"), talla = val("talla");
+    if (esCat && !val("desc")) desc = celdas.filter(x => x.toUpperCase() !== modelo && !/^(\d{1}|\d{3,})$/.test(x)).join(", ");
+    else if (talla && !desc.includes(talla)) desc = [desc, color, talla].filter(Boolean).join(", ");
+    const it = { ubic: val("ubic").toUpperCase(), guia, doc: "", cod, modelo, color, talla, desc: limpio(desc), qty: qty || 1, hayQty: !!qty };
+    its.push(it); solo = it.desc || it.hayQty ? null : it;
+  });
+  return { its, omitidas: 0 };
+}
+async function archivo(f, k) {
+  if (!f) return;
+  if (f.type.startsWith("image/")) return ocr(f, k);
+  try {
+    let filas;
+    if (/\.pdf$/i.test(f.name)) filas = await leerPDF(f);
+    else {
+      const csv = /\.csv$/i.test(f.name), wb = XLSX.read(csv ? await f.text() : await f.arrayBuffer(), { type: csv ? "string" : "array", raw: true });
+      filas = wb.SheetNames.flatMap(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: "" }));
+    }
+    const r = analizar(filas.map(x => x.join("\t")).join("\n"), k === "cat", k === "inv");
+    if (!r.its.length) return toast("No encontré códigos de 10 a 14 dígitos en el archivo");
+    previa(k, r.its, 0);
+  } catch (e) { alert("No se pudo leer el archivo: " + e.message); }
+}
+// el catálogo solo se CONSULTA para completar lo que falte
+function filaGuia(x) {
+  const c = CAT[x.cod] || [], desc = x.desc && x.desc.replace(/[^a-z]/gi, "").length > 5 ? x.desc : c[0] || x.desc || "(sin descripción)";
+  return [x.guia, x.doc || "", x.cod, desc, x.modelo || c[3] || (desc.match(RX_MOD) || ["S/M"])[0].toUpperCase(), x.qty];
+}
+function procesar(k) {
+  const r = analizar($("t_" + k).value, k === "cat", k === "inv");
+  if (!r.its.length) return toast("No encontré códigos de 10 a 14 dígitos");
+  previa(k, r.its, r.omitidas);
+}
+function previa(k, its, omitidas) {
+  pend_[k] = its;
+  if (k === "inv") return igPrevia(its);
+  const g = k === "guia", hay = g && DB.length;
+  $("p_" + k).innerHTML = `<h3>Revise: ${its.length} códigos${g ? " · " + its.reduce((a, x) => a + x.qty, 0) + " prendas" : ""}</h3>` +
+    (omitidas ? `<div style="color:var(--warn)">⚠ ${omitidas} líneas sin código no se cargarán</div>` : "") +
+    its.slice(0, 300).map((x, i) => `<div class="cjh cjr"><span><b>${esc(x.cod)}</b>${g && !CAT[x.cod] ? " ⚠ no está en catálogo" : ""}<br>${esc(g ? filaGuia(x)[3] : x.desc)}</span>${g ? `<input type="number" min="0" style="width:70px" value="${x.qty}" onchange="pend_.guia[${i}].qty=Math.max(0,parseInt(this.value)||0)">` : ""}</div>`).join("") +
+    `<button class="btn btn-add wide" onclick="aplicar('${k}',false)">Confirmar y cargar</button>` +
+    (hay || !g ? `<button class="btn btn-sub wide" onclick="aplicar('${k}',true)">${g ? "Reemplazar la guía actual (reinicia conteo)" : "Reemplazar TODO el catálogo"}</button>` : "");
+  $("p_" + k).scrollIntoView();
+}
+function sumarGuia(filasN, reemplazar) {
+  if (reemplazar) { st.db = []; st.counts = {}; st.extras = []; st.just = {}; meta().fv = ""; }
+  else st.db = DB.map(i => [i.guia, i.doc, i.mat, i.desc, i.code, i.expected]);
+  filasN.forEach(f => { const y = st.db.find(r => r[2] === f[2] && r[0] === f[0]); if (y) y[5] += f[5]; else st.db.push(f); });
+  meta().cert = null; save(); aplicarDB(); pintarFirma(); estadoCert();
+}
+function aplicar(k, reemplazar) {
+  if (k === "guia") { sumarGuia(pend_.guia.filter(x => x.qty > 0).map(filaGuia), reemplazar); $("carga").classList.remove("show"); toast("Guía lista"); }
+  else {
+    const nuevo = reemplazar ? {} : { ...CAT };
+    pend_.cat.forEach(x => {
+      const p = x.desc.split(",").map(s => s.trim()), a = nuevo[x.cod] || [], n = p.length;
+      nuevo[x.cod] = [x.desc || a[0] || "", x.color || (n > 2 ? p[n - 2] : a[1] || ""), x.talla || (n > 2 ? p[n - 1] : a[2] || ""), x.modelo || a[3] || ""];
+    });
+    try { localStorage.setItem("jg_catalogo", JSON.stringify(nuevo)); } catch (e) { return alert("El catálogo es demasiado grande para este navegador. No se guardó."); }
+    CAT = nuevo; abrirCat(); pintarCaja(); toast("Catálogo guardado");
+  }
+  $("p_" + k).innerHTML = ""; $("t_" + k).value = "";
+}
+async function portapapeles(k) {
+  try { const t = await navigator.clipboard.readText(); if (!t) throw 0; $("t_" + k).value = t; procesar(k); }
+  catch (e) { $("t_" + k).focus(); toast("Mantenga presionado el cuadro y elija Pegar"); }
+}
+async function ocr(f, k) {
+  if (!f) return;
+  const p = $("p_" + k); p.textContent = "Leyendo la foto…";
+  try {
+    if (!window.Tesseract) await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"; s.onload = ok; s.onerror = () => { s.remove(); no(); }; document.head.appendChild(s); });
+    const r = await Tesseract.recognize(f, "spa", { logger: m => { if (m.status === "recognizing text") p.textContent = "Leyendo la foto… " + Math.round(m.progress * 100) + "%"; } });
+    $("t_" + k).value = r.data.text; p.textContent = ""; procesar(k);
+  } catch (e) { p.textContent = "No se pudo leer la foto. Revise su internet o pegue el texto."; }
+}
+// Armar desde hoja impresa
+function abrirAh() { $("ahC").value = $("ahR").innerHTML = $("ahL").innerHTML = ""; $("ahQ").value = 1; $("scan").blur(); document.body.classList.add("jz"); $("ah").classList.add("show"); $("ahC").focus(); }
+function cerrarAh() { cerrarCamara(); $("ah").classList.remove("show"); document.body.classList.remove("jz"); foco(); }
+function ahBusca() {
+  const q = norm($("ahC").value.trim()); if (CAT[q.toUpperCase()]) return ahElige(q.toUpperCase());
+  const r = q.length < 3 ? [] : Object.keys(CAT).filter(c => norm(c + " " + CAT[c].join(" ")).includes(q)).slice(0, 8);
+  $("ahR").innerHTML = r.map(c => `<button class="btn btn-sub wide" style="margin:4px 0" onclick="ahElige('${esc(c)}')">${esc(c)} · ${esc(CAT[c][0])}</button>`).join("");
+}
+function ahElige(c) { $("ahC").value = c; $("ahR").innerHTML = info(c) || "No está en el catálogo (se puede sumar igual)"; }
+function ahSumar() {
+  const cod = limpio($("ahC").value).toUpperCase(), qty = parseInt($("ahQ").value) || 0;
+  if (!cod || /\s/.test(cod) || qty < 1) return toast("Elija un código y una cantidad");
+  sumarGuia([filaGuia({ guia: "", cod, desc: "", modelo: "", qty })]);
+  $("ahL").insertAdjacentHTML("afterbegin", `<div class="cjh">✔ ${qty} × ${esc(cod)}</div>`);
+  $("ahC").value = $("ahR").innerHTML = ""; $("ahQ").value = 1; $("ahC").focus();
+}
+$("ahC").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ahElige($("ahC").value.trim().toUpperCase()); } });
+</script>
+<style>
+  #ig{display:none;position:fixed;inset:0;z-index:140;background:var(--bg);overflow-y:auto;padding:56px 12px 40px} #ig.show{display:block}
+  body.camon #ig{top:300px;padding-top:12px} .igc{border-left:6px solid var(--border)} .igc.ok{border-color:var(--ok);background:rgba(21,128,61,.25)} .igc.mas{border-color:var(--warn)} .igc.luz{outline:4px solid #facc15}
+  #ig input{min-width:0} .igc input{width:100%;padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)} #igChips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0} #igChips .btn{flex:1 1 auto;width:auto;min-width:0;margin:0;padding:10px 8px;font-size:.95rem;white-space:nowrap} #igChips .btn:nth-child(-n+4){flex:0 0 calc(50% - 3px)}
+</style>
+<div id="ig">
+  <h2 style="margin:0 0 8px">Inventario General / por Pasillo</h2>
+  <button class="btn btn-add wide" onclick="$('igc').classList.add('show')">📥 Cargar Hoja de Inventario</button>
+  <div class="stats"><div class="stat-box"><div class="stat-val" id="igCont">0</div><div class="stat-lbl">Contado</div></div><div class="stat-box"><div class="stat-val" id="igTot">0</div><div class="stat-lbl">Guía Total</div></div><div class="stat-box"><div class="stat-val" id="igDif">0</div><div class="stat-lbl">Diferencia</div></div></div>
+  <div class="controls"><input type="text" id="igU" placeholder="📍 Escanear Ubicación (Anaquel)" autocomplete="off"><button class="btn-clr" onclick="igCam(event,'U')">📷</button></div>
+  <button class="btn btn-sub wide" id="igTodo" onclick="igUb='';igPinta()" hidden>Ver todo el pasillo</button>
+  <div class="controls"><input type="text" id="igP" inputmode="none" placeholder="🏷️ Escanear Prenda (Conteo)" autocomplete="off"><button class="btn-clr" onclick="this.previousElementSibling.inputMode='text';$('igP').blur();$('igP').focus()">⌨</button><button class="btn-clr" onclick="igCam(event,'P')">📷</button></div>
+  <div id="igAviso"></div>
+  <div class="controls"><input type="text" id="igQ" placeholder="Buscar color, talla o código" oninput="igPinta()"></div>
+  <div id="igChips"></div><div id="igList"></div>
+  <label>Responsable del Inventario <input type="text" class="resp" id="igResp" oninput="setMeta('resp',this.value)"></label>
+  <button class="btn btn-sub wide" onclick="firmar('r')">Mi Firma (Responsable)</button>
+  <button class="btn btn-add wide" onclick="igPDF()">📄 PDF Certificación de Inventario</button>
+  <button class="btn btn-sub wide" onclick="igCSV()">📥 Exportar CSV</button>
+  <button class="btn btn-sub wide" onclick="igCopiar()">📋 Copiar Resumen (WhatsApp)</button>
+  <button class="btn btn-sub wide" onclick="igLimpiar()">🗑 Limpiar Inventario</button>
+  <button class="btn btn-sub wide" onclick="modo(1)">← Volver a Recepción</button>
+</div>
+<div class="ov" id="igc">
+  <h3>📥 Cargar Hoja de Inventario</h3>
+  <button class="btn btn-add wide" onclick="portapapeles('inv')">📋 Pegar texto</button>
+  <textarea rows="4" id="t_inv" placeholder="O mantenga presionado aquí y elija Pegar" onpaste="setTimeout(()=>procesar('inv'),50)"></textarea>
+  <button class="btn btn-sub wide" onclick="procesar('inv')">Procesar texto</button>
+  <label class="btn btn-sub wide" style="display:block;text-align:center">📸 Foto / Galería<input type="file" accept="image/*" hidden onchange="ocr(this.files[0],'inv');this.value=''"></label>
+  <label class="btn btn-sub wide" style="display:block;text-align:center">📂 Archivo Excel, CSV o PDF<input type="file" accept=".xlsx,.xls,.csv,.pdf" hidden onchange="archivo(this.files[0],'inv');this.value=''"></label>
+  <div id="p_inv"></div>
+  <button class="btn btn-sub wide" onclick="$('igc').classList.remove('show')">Volver</button>
+</div>
+<script>
+let igUb = "", igF = "ALL", igLuz = -1, camDest = "P", igArm = 0;
+const igR = () => (st.ig = st.ig || []);
+const igSuma = (r, k) => r.reduce((a, x) => a + x[k], 0);
+const igEstado = x => x.cnt > x.exp ? "SOBRANTE" : x.cnt === x.exp ? "COMPLETO" : "PENDIENTE";
+function igFila(x) {
+  const c = CAT[x.cod] || [], desc = x.desc && x.desc.replace(/[^a-z]/gi, "").length > 3 ? x.desc : c[0] || x.desc || "(sin descripción)";
+  return { cod: x.cod, desc, modelo: x.modelo || c[3] || (desc.match(RX_MOD) || [""])[0].toUpperCase(), color: x.color || c[1] || "", talla: x.talla || c[2] || "", ubic: x.ubic || "", exp: x.qty, cnt: 0 };
+}
+function igPrevia(its) {
+  $("p_inv").innerHTML = `<h3>Revise: ${its.length} filas · ${its.reduce((a, x) => a + x.qty, 0)} unidades</h3>` + its.map(x => { const f = igFila(x); return `<div class="cjh"><b>${esc(f.cod)}</b> × ${f.exp}${f.ubic ? " · 📍" + esc(f.ubic) : ""}<br>${esc(f.desc + " " + f.color)}</div>`; }).join("") +
+    `<button class="btn btn-add wide" onclick="igCargar(false)">Confirmar y cargar</button>` + (igR().length ? `<button class="btn btn-sub wide" onclick="igCargar(true)">Reemplazar el inventario actual (borra el conteo)</button>` : "");
+  $("p_inv").scrollIntoView();
+}
+function igCargar(reemplazar) {
+  if (reemplazar) st.ig = [];
+  pend_.inv.map(igFila).forEach(f => { const y = igR().find(r => r.cod === f.cod && r.ubic === f.ubic); if (y) y.exp += f.exp; else st.ig.push(f); });
+  igUb = ""; igF = "ALL"; save(); $("p_inv").innerHTML = $("t_inv").value = ""; $("igc").classList.remove("show"); igPinta();
+}
+function igPinta() {
+  const t = igR(), base = t.filter(x => !igUb || x.ubic === igUb), q = norm($("igQ").value.trim());
+  const c = igSuma(base, "cnt"), e = igSuma(base, "exp");
+  $("igCont").textContent = c; $("igTot").textContent = e; $("igDif").textContent = (c > e ? "+" : "") + (c - e);
+  $("igTodo").hidden = !igUb; $("igTodo").textContent = "Ver todo el pasillo (filtrando " + igUb + ")";
+  if (document.activeElement !== $("igResp")) $("igResp").value = meta().resp || "";
+  const fam = x => x.desc.startsWith("(") ? "" : x.desc.split(/[ ,]/)[0].toUpperCase();
+  const chips = [["ALL", "Todos"], ["PENDIENTE", "Pendientes"], ["COMPLETO", "Completos ✓"], ["SOBRANTE", "Sobrantes"], ...[...new Set(t.flatMap(x => [x.modelo, fam(x)]).filter(Boolean))].sort().map(m => [m, m])];
+  if (!chips.some(a => a[0] === igF)) igF = "ALL";
+  $("igChips").innerHTML = chips.map(([v, n]) => `<button class="btn btn-sub${v === igF ? " sel" : ""}" data-f="${esc(v)}" onclick="igF=this.dataset.f;igPinta()">${esc(n)}</button>`).join("");
+  $("igList").innerHTML = t.map((x, i) => {
+    if ((igUb && x.ubic !== igUb) || (igF !== "ALL" && ![igEstado(x), x.modelo, fam(x)].includes(igF)) || (q && !norm([x.cod, x.modelo, x.desc, x.color, x.talla, x.ubic].join(" ")).includes(q))) return "";
+    const s = igEstado(x);
+    return `<div class="cjh igc${s === "COMPLETO" ? " ok" : s === "SOBRANTE" ? " mas" : ""}${i === igLuz ? " luz" : ""}" id="ig${i}"><b>${esc(x.modelo)} ${esc(x.color)} ${x.talla ? "T" + esc(x.talla) : ""}</b><br>${esc(x.desc)}<br><small>${esc(x.cod)}${x.ubic ? " · 📍" + esc(x.ubic) : ""}</small>
+      <div class="row"><span>Guía <b>${x.exp}</b><br>${s}</span><input type="number" min="0" value="${x.cnt}" aria-label="Total contado" onchange="igPon(${i},this.value)"><button class="btn btn-add" onclick="igPon(${i},${x.exp})">✓</button></div>
+      <div class="row"><input type="number" id="igs${i}" inputmode="numeric" placeholder="Cantidad de esta caja" onkeydown="if(event.key==='Enter'){event.preventDefault();igSumar(${i})}"><button class="btn btn-sub" onclick="igSumar(${i})">+ Sumar</button></div></div>`;
+  }).join("") || '<div class="empty">Cargue una hoja de inventario</div>';
+}
+function igPon(i, v) { st.ig[i].cnt = Math.max(0, parseInt(v) || 0); save(); igPinta(); }
+function igSumar(i) {
+  const v = $("igs" + i).value.trim();
+  if (v.length >= 10) return igPrenda(v); // el láser leyó otra prenda en la casilla
+  if (!parseInt(v)) return toast("Escriba la cantidad");
+  igPon(i, st.ig[i].cnt + parseInt(v)); sonar(false); toast("Sumado " + v); $("igP").focus({ preventScroll: true });
+}
+function igUbicar(v) {
+  if (!igR().some(x => x.ubic === v)) { sonar(true); return toast("No hay productos en la ubicación " + v); }
+  igUb = v; igF = "ALL"; $("igQ").value = ""; sonar(false); igPinta(); $("igP").focus({ preventScroll: true });
+}
+function igPrenda(v) {
+  const t = igR(), en = t.map((x, i) => i).filter(i => t[i].cod === v && (!igUb || t[i].ubic === igUb));
+  $("igAviso").innerHTML = "";
+  if (!en.length) {
+    sonar(true); const otra = t.find(x => x.cod === v);
+    $("igAviso").innerHTML = `<div class="cjh" style="border:3px solid var(--warn)"><b>${esc(v)}</b> ${info(v)}<br>${otra ? "Pertenece a otra ubicación: " + esc(otra.ubic || "(sin ubicación)") : "No está en esta lista"}<button class="btn btn-add wide" onclick="igAgregar(this.dataset.c)" data-c="${esc(v)}">Agregar como ${otra ? "ubicación cruzada" : "sobrante"}</button><button class="btn btn-sub wide" onclick="$('igAviso').innerHTML=''">Ignorar</button></div>`;
+    $("igAviso").scrollIntoView(); return;
+  }
+  const i = en.find(n => t[n].cnt < t[n].exp) ?? en[0];
+  igLuz = i; igF = "ALL"; $("igQ").value = ""; sonar(false); igPinta();
+  $("ig" + i).scrollIntoView({ block: "center" }); $("igs" + i).focus({ preventScroll: true });
+}
+function igAgregar(cod) {
+  const o = igR().find(x => x.cod === cod) || { cod, desc: "", modelo: "", color: "", talla: "" };
+  st.ig.push({ ...igFila({ ...o, qty: 0 }), ubic: igUb }); save(); igPrenda(cod);
+}
+[["igU", igUbicar], ["igP", igPrenda]].forEach(([id, fn]) => enter($(id), fn));
+function igCam(e, d) { camDest = d; abrirCamara(e); }
+const igTabla = () => [["Código", "Modelo", "Descripción", "Color", "Talla", "Ubicación", "Guía", "Contado", "Diferencia", "Estado"], ...igR().map(x => [x.cod, x.modelo, x.desc, x.color, x.talla, x.ubic, x.exp, x.cnt, x.cnt - x.exp, igEstado(x)])];
+const igResumen = () => `Guía total: ${igSuma(igR(), "exp")} · Contado: ${igSuma(igR(), "cnt")} · Diferencia: ${igSuma(igR(), "cnt") - igSuma(igR(), "exp")}`;
+function igCSV() {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + igTabla().map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(",")).join("\n")], { type: "text/csv" }));
+  a.download = "inventario.csv"; a.click();
+}
+function igCopiar() {
+  if (!igR().length) return toast("No hay inventario");
+  const d = igR().filter(x => x.cnt !== x.exp).map(x => `• ${x.cod} ${x.modelo} ${x.color} ${x.talla}: ${x.cnt}/${x.exp}${x.ubic ? " (" + x.ubic + ")" : ""}`);
+  const t = "*INVENTARIO*\n" + igResumen() + (d.length ? "\n\nDiferencias:\n" + d.join("\n") : "\nSin diferencias"), ok = () => toast("Resumen copiado");
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok, () => fb(t, ok)); else fb(t, ok);
+}
+function igPDF() {
+  const nom = (meta().resp || "").trim(), firma = firmaR();
+  if (!igR().length) return toast("No hay inventario");
+  if (!nom || !firma) return toast("Falta su nombre o su firma");
+  const doc = new window.jspdf.jsPDF({ orientation: "landscape" }), [cab, ...filas] = igTabla();
+  doc.setFontSize(14); doc.text("CERTIFICACIÓN DE INVENTARIO", 14, 14); doc.setFontSize(10);
+  doc.text("Fecha: " + fecha(new Date()), 14, 21); doc.text(igResumen(), 14, 27);
+  doc.autoTable({ startY: 32, head: [cab], body: filas, styles: { fontSize: 8 } });
+  let y = doc.lastAutoTable.finalY + 8; if (y > 160) { doc.addPage(); y = 20; }
+  doc.addImage(firma, "PNG", 14, y, 70, 26); doc.line(14, y + 28, 94, y + 28); doc.text(nom, 14, y + 33); doc.text("Responsable del Inventario", 14, y + 38);
+  doc.save("certificacion_inventario.pdf");
+}
+function igLimpiar() {
+  if (Date.now() - igArm > 4000) { igArm = Date.now(); return toast("Toque otra vez para borrar el inventario"); }
+  st.ig = []; igUb = ""; igF = "ALL"; igLuz = -1; igArm = 0; $("igAviso").innerHTML = ""; save(); igPinta();
+}
 </script>
 </body>
 </html>
